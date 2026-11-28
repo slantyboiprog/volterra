@@ -37,7 +37,7 @@ struct P
     int poles = 4;
     float fA = .02f, fD = .4f, fS = .4f, fR = .3f, aA = .02f, aD = .4f, aS = .7f, aR = .3f;
     float lfoRate = 2.f, lfoPitch = 0.f, lfoFilt = 0.f, lfoPWM = 0.f;
-    float hpfHz = 0.f, glide = 0.f, bend = 2.f, vol = .7f;
+    float hpfHz = 0.f, glide = 0.f, bend = 2.f, vol = .7f, vca = 1.f;
     bool uni = false, mono = false, ch1 = false, ch2 = false;
 };
 
@@ -203,7 +203,7 @@ public:
                 if (v.ae.st == Env::Idle) v.active = false;
                 sum += y;
             }
-            out[i] = sum * p.vol * .35f;
+            out[i] = sum * p.vol * p.vca * .9f;
         }
     }
 

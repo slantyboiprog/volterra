@@ -4,6 +4,52 @@ namespace
 {
 constexpr int W = 1120, M = 18;
 
+void screw(juce::Graphics& g, float cx, float cy, float rot)
+{
+    const float r = 4.5f;
+    g.setColour(juce::Colours::black.withAlpha(.4f));
+    g.fillEllipse(cx - r + .8f, cy - r + 1.2f, 2 * r, 2 * r);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffe8e8e8), cx - r * .5f, cy - r * .6f,
+                                           juce::Colour(0xff6a6a6a), cx + r, cy + r, true));
+    g.fillEllipse(cx - r, cy - r, 2 * r, 2 * r);
+    g.setColour(juce::Colour(0xff2a2a2a));
+    g.drawEllipse(cx - r, cy - r, 2 * r, 2 * r, .8f);
+    g.drawLine(cx - std::cos(rot) * (r - 1.2f), cy - std::sin(rot) * (r - 1.2f),
+               cx + std::cos(rot) * (r - 1.2f), cy + std::sin(rot) * (r - 1.2f), 1.4f);
+}
+
+void drawWood(juce::Graphics& g, const Theme& t, juce::Rectangle<int> area)
+{
+    juce::ColourGradient wood(t.wood1, (float) area.getX(), 0.f, t.wood1, (float) area.getRight(), 0.f, false);
+    wood.addColour(.5, t.wood2);
+    g.setGradientFill(wood);
+    g.fillRect(area);
+
+    juce::Random rnd(1234);                                   // fixed seed = stable grain
+    for (int yy = area.getY(); yy < area.getBottom(); yy += 2)
+    {
+        int x = area.getX() - rnd.nextInt(120);
+        while (x < area.getRight())
+        {
+            const int len = 60 + rnd.nextInt(260);
+            const float a = rnd.nextFloat();
+            if (a < .5f)
+            {
+                g.setColour((a < .25f ? juce::Colours::black : juce::Colours::white).withAlpha(.03f + .07f * rnd.nextFloat()));
+                g.fillRect(x, yy, len, 1 + rnd.nextInt(2));
+            }
+            x += len;
+        }
+    }
+    // darker top and bottom edges for depth
+    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(.35f), 0.f, (float) area.getY(),
+                                           juce::Colours::transparentBlack, 0.f, (float) area.getY() + 60.f, false));
+    g.fillRect(area.withHeight(60));
+    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, 0.f, (float) area.getBottom() - 50.f,
+                                           juce::Colours::black.withAlpha(.35f), 0.f, (float) area.getBottom(), false));
+    g.fillRect(area.withTop(area.getBottom() - 50));
+}
+
 int labW(const juce::String& s) { return juce::Font(8.5f).getStringWidth(s) + 2; }
 
 bool isBigKnob(const Ctl& c, int synth) { return synth == 1 && c.type == 'k' && juce::String(c.sec) == "Output"; }
@@ -57,6 +103,33 @@ VolterraEditor::VolterraEditor(VolterraAudioProcessor& p)
     tapeBtn.onClick = [this] { if (attAtt) attAtt->setValueAsCompleteGesture(tapeOn ? 0.f : 1.f); };
     addAndMakeVisible(tapeBtn);
 
+    // preset bar
+    auto styleBtn = [this](juce::TextButton& b, const char* st, const juce::String& txt)
+    {
+        b.getProperties().set("style", st);
+        b.setButtonText(txt);
+        b.setLookAndFeel(&look);
+        addAndMakeVisible(b);
+    };
+    styleBtn(presetPrev, "key", "<");
+    styleBtn(presetNext, "key", ">");
+    styleBtn(presetSave, "key", "SAVE");
+    styleBtn(presetName, "display", "Init");
+    presetPrev.onClick = [this] { stepPreset(-1); };
+    presetNext.onClick = [this] { stepPreset(+1); };
+    presetName.onClick = [this] { showPresetMenu(); };
+    presetSave.onClick = [this]
+    {
+        if (proc.currentPreset.isNotEmpty()) { if (proc.savePreset(proc.currentPreset)) savedFlash = 30; }
+        else promptSave();
+    };
+
+    styleBtn(resetBtn, "key", "RESET ALL SOUNDS");
+    resetBtn.onClick = [this] { promptReset(); };
+
+    kb.setColour(juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour(0xfff3eddc));
+    kb.setColour(juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour(0xff121212));
+    kb.setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour(0xff6b6658));
     kb.setAvailableRange(36, 84);
     kb.setScrollButtonsVisible(false);
     addAndMakeVisible(kb);
@@ -86,6 +159,9 @@ VolterraEditor::VolterraEditor(VolterraAudioProcessor& p)
             s->setRotaryParameters(1.25f * dsp::kPi, 2.75f * dsp::kPi, true);
             s->setLookAndFeel(&look);
             s->setDoubleClickReturnValue(true, kTape[k].def);
+            s->getProperties().set("name", juce::String("Tape ") + kTape[k].label);
+            s->addMouseListener(this, false);
+            s->onValueChange = [this, p = s.get()] { showReadout(p); };
             tsAtt.push_back(std::make_unique<juce::SliderParameterAttachment>(*par, *s));
             addAndMakeVisible(*s);
             tComps.push_back(std::move(s));
@@ -124,6 +200,9 @@ VolterraEditor::~VolterraEditor()
     comps.clear(); tComps.clear();
     for (auto& b : synthBtn) b.setLookAndFeel(nullptr);
     tapeBtn.setLookAndFeel(nullptr);
+    presetPrev.setLookAndFeel(nullptr); presetNext.setLookAndFeel(nullptr);
+    presetName.setLookAndFeel(nullptr); presetSave.setLookAndFeel(nullptr);
+    resetBtn.setLookAndFeel(nullptr);
     bendW.setLookAndFeel(nullptr);
     modW.setLookAndFeel(nullptr);
 }
@@ -210,6 +289,9 @@ void VolterraEditor::build()
                     if (c.type == 'k') sl->setRotaryParameters(1.25f * dsp::kPi, 2.75f * dsp::kPi, true);
                     sl->setLookAndFeel(&look);
                     sl->setDoubleClickReturnValue(true, c.def);
+                    sl->getProperties().set("name", juce::String(c.sec) + " " + c.label);
+                    sl->addMouseListener(this, false);
+                    sl->onValueChange = [this, p = sl.get()] { showReadout(p); };
                     sl->setBounds(cb);
                     sAtt.push_back(std::make_unique<juce::SliderParameterAttachment>(*par, *sl));
                     addAndMakeVisible(*sl);
@@ -244,10 +326,15 @@ void VolterraEditor::build()
     brandR = { M, 7, 130, 30 };
     for (int i = 0; i < 3; ++i)
     {
-        synthBtn[i].setBounds(M + 142 + i * 122, 7, 118, 30);
+        synthBtn[i].setBounds(M + 142 + i * 112, 7, 108, 30);
         synthBtn[i].setToggleState(i == synth, juce::dontSendNotification);
     }
-    plateR = { M + 142 + 3 * 122 + 6, 7, 270, 30 };
+    plateR = { M + 142 + 3 * 112 + 4, 7, 232, 30 };
+    const int px = plateR.getRight() + 8;
+    presetPrev.setBounds(px, 7, 22, 30);
+    presetName.setBounds(px + 24, 7, 104, 30);
+    presetNext.setBounds(px + 130, 7, 22, 30);
+    presetSave.setBounds(px + 156, 7, 46, 30);
     tapeBtn.setBounds(W - M - 150, 7, 150, 30);
     tapeBtn.setButtonText(tapeOn ? "TAPE: ATTACHED" : "TAPE: DETACHED");
     tapeBtn.setToggleState(tapeOn, juce::dontSendNotification);
@@ -290,13 +377,20 @@ void VolterraEditor::build()
             cx += w + 6;
         }
     }
-    hintR = { M, bottom + 4, W - 2 * M, 14 };
-    setSize(W, bottom + 24);
+    hintR = { M + 140, bottom + 6, W - 2 * M - 280, 14 };
+    resetBtn.setBounds(W - M - 140, bottom + 3, 140, 20);
+    setSize(W, bottom + 28);
     repaint();
 }
 
 void VolterraEditor::timerCallback()
 {
+    {
+        const juce::String nm = savedFlash > 0 ? juce::String("SAVED")
+                              : (proc.currentPreset.isEmpty() ? juce::String("Init") : proc.currentPreset);
+        if (savedFlash > 0) --savedFlash;
+        if (presetName.getButtonText() != nm) presetName.setButtonText(nm);
+    }
     if (! tapeOn) return;
     if (proc.apvts.getRawParameterValue("tape_on")->load() > .5f) reel += .12f;
     needle += (juce::jlimit(0.f, 1.5f, proc.tapeLevel.load()) - needle) * .3f;
@@ -306,27 +400,51 @@ void VolterraEditor::timerCallback()
 void VolterraEditor::paint(juce::Graphics& g)
 {
     const auto& t = kThemes[synth];
-    juce::ColourGradient wood(t.wood1, 0.f, 0.f, t.wood1, (float) getWidth(), 0.f, false);
-    wood.addColour(.5, t.wood2);
-    g.setGradientFill(wood);
-    g.fillAll();
+    drawWood(g, t, getLocalBounds());
 
-    // brand + name plates
+    // brand + name plates: brushed aluminium with a bevel
     for (auto r : { brandR, plateR })
     {
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffececec), 0.f, (float) r.getY(),
-                                               juce::Colour(0xffa3a3a3), 0.f, (float) r.getBottom(), false));
+        g.setColour(juce::Colours::black.withAlpha(.5f));
+        g.fillRoundedRectangle(r.toFloat().translated(1.5f, 2.5f), 3.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f0f0), 0.f, (float) r.getY(),
+                                               juce::Colour(0xff9b9b9b), 0.f, (float) r.getBottom(), false));
         g.fillRoundedRectangle(r.toFloat(), 3.f);
+        juce::Random rnd(r.getX());
+        for (int yy = r.getY() + 1; yy < r.getBottom() - 1; ++yy)
+        {
+            g.setColour((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha(.05f));
+            g.drawHorizontalLine(yy, (float) r.getX() + 2.f, (float) r.getRight() - 2.f);
+        }
+        g.setColour(juce::Colour(0xff3a3a3a));
+        g.drawRoundedRectangle(r.toFloat().reduced(.5f), 3.f, 1.f);
     }
+    screw(g, (float) brandR.getX() + 9.f, (float) brandR.getCentreY(), .6f);
+    screw(g, (float) brandR.getRight() - 9.f, (float) brandR.getCentreY(), 2.1f);
     g.setColour(juce::Colour(0xff1a1a1a));
-    g.setFont(juce::Font(15.f, juce::Font::bold));
-    g.drawText("VOLTERRA", brandR, juce::Justification::centred);
-    g.setFont(juce::Font(13.f, juce::Font::bold));
+    juce::Font brandFont(15.f, juce::Font::bold);
+    brandFont.setExtraKerningFactor(.12f);
+    g.setFont(brandFont);
+    g.drawText("VOLTERRA", brandR.reduced(14, 0), juce::Justification::centred);
+    g.setFont(juce::Font(12.f, juce::Font::bold));
     g.drawText(getDef(synth).name, plateR, juce::Justification::centred);
 
     // panel + sections
-    g.setColour(t.panel);
+    g.setColour(juce::Colours::black.withAlpha(.5f));
+    g.fillRoundedRectangle(panelR.toFloat().translated(0.f, 3.f).expanded(1.f), 5.f);
+    g.setGradientFill(juce::ColourGradient(t.panel.brighter(.1f), 0.f, (float) panelR.getY(),
+                                           t.panel.darker(.2f), 0.f, (float) panelR.getBottom(), false));
     g.fillRoundedRectangle(panelR.toFloat(), 4.f);
+    {   // brushed-metal grain
+        juce::Random rnd(99);
+        for (int yy = panelR.getY() + 2; yy < panelR.getBottom() - 2; ++yy)
+        {
+            g.setColour((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha(.02f + .03f * rnd.nextFloat()));
+            g.drawHorizontalLine(yy, (float) panelR.getX() + 2.f, (float) panelR.getRight() - 2.f);
+        }
+    }
+    g.setColour(juce::Colours::white.withAlpha(.14f));
+    g.drawRoundedRectangle(panelR.toFloat().reduced(.5f), 4.f, 1.f);
     for (auto& s : secs)
     {
         g.setGradientFill(juce::ColourGradient(t.panel2, 0.f, (float) s.r.getY(),
@@ -334,26 +452,47 @@ void VolterraEditor::paint(juce::Graphics& g)
         g.fillRect(s.r);
         g.setColour(t.acc);
         g.fillRect(s.r.getX(), s.r.getY(), s.r.getWidth(), 2);
+        g.setColour(t.txt.withAlpha(.13f));
+        g.drawRect(s.r, 1);
+        g.setColour(t.acc);
         g.setColour(t.txt.withAlpha(.9f));
         g.setFont(juce::Font(9.5f, juce::Font::bold));
         g.drawText(s.title, s.r.getX() + 5, s.r.getY() + 3, s.r.getWidth() - 8, 12, juce::Justification::centredLeft);
     }
     g.setColour(t.txt.withAlpha(.8f));
     g.setFont(juce::Font(8.5f));
-    for (auto& l : lbls) g.drawText(l.text, l.r, juce::Justification::centred);
+    for (auto& l : lbls)           // engraved: dark offset shadow, then ink
+    {
+        g.setColour(juce::Colours::black.withAlpha(.6f));
+        g.drawText(l.text, l.r.translated(0, 1), juce::Justification::centred);
+        g.setColour(t.txt.withAlpha(.85f));
+        g.drawText(l.text, l.r, juce::Justification::centred);
+    }
 
     // keyboard bed + wheel labels
-    g.setColour(juce::Colours::black.withAlpha(.45f));
+    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(.7f), 0.f, (float) keysR.getY(),
+                                           juce::Colours::black.withAlpha(.4f), 0.f, (float) keysR.getBottom(), false));
     g.fillRoundedRectangle(keysR.toFloat(), 3.f);
+    g.setColour(juce::Colours::white.withAlpha(.08f));
+    g.drawRoundedRectangle(keysR.toFloat().reduced(.5f), 3.f, 1.f);
     g.setColour(t.txt.withAlpha(.8f));
     g.drawText("Bend", keysR.getX() + 6, keysR.getY() + 98, 34, 12, juce::Justification::centred);
     g.drawText("Mod",  keysR.getX() + 38, keysR.getY() + 98, 34, 12, juce::Justification::centred);
 
     // usage hint
-    g.setColour(t.txt.withAlpha(.7f));
-    g.setFont(juce::Font(10.f));
-    g.drawText("Drag knobs and sliders up or down. Double-click a knob to reset it. Click buttons, switches and keys.",
-               hintR, juce::Justification::centred);
+    if (readout.isNotEmpty())
+    {
+        g.setColour(t.acc.brighter(.5f));
+        g.setFont(juce::Font(11.5f, juce::Font::bold));
+        g.drawText(readout, hintR, juce::Justification::centred);
+    }
+    else
+    {
+        g.setColour(t.txt.withAlpha(.7f));
+        g.setFont(juce::Font(10.f));
+        g.drawText("Drag knobs and sliders up or down. Double-click a knob to reset it. Click buttons, switches and keys.",
+                   hintR, juce::Justification::centred);
+    }
 
     if (! tapeOn) return;
 
@@ -367,6 +506,10 @@ void VolterraEditor::paint(juce::Graphics& g)
     g.fillRoundedRectangle(unit.toFloat(), 5.f);
     g.setColour(juce::Colour(0xff2a2823));
     g.drawRoundedRectangle(unit.toFloat(), 5.f, 2.f);
+
+    for (float sx : { (float) unit.getX() + 9.f, (float) unit.getRight() - 9.f })
+        for (float sy : { (float) unit.getY() + 9.f, (float) unit.getBottom() - 9.f })
+            screw(g, sx, sy, sx * .01f + sy * .02f);
 
     g.setColour(juce::Colour(0xff1a1814));
     g.setFont(juce::Font(12.f, juce::Font::bold));
@@ -413,4 +556,112 @@ void VolterraEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff1a1814));
     g.setFont(juce::Font(8.5f, juce::Font::bold));
     for (auto& l : tLbls) g.drawText(l.text, l.r, juce::Justification::centred);
+}
+
+
+// ------------------------------------------------------------------ preset UI
+void VolterraEditor::stepPreset(int dir)
+{
+    const auto names = proc.getPresetNames();
+    const int n = names.size();
+    if (n == 0) return;
+    const int cur = names.indexOf(proc.currentPreset);
+    const int next = cur < 0 ? (dir > 0 ? 0 : n - 1) : (cur + dir + n) % n;
+    proc.loadPreset(names[next]);
+}
+
+void VolterraEditor::showPresetMenu()
+{
+    const auto names = proc.getPresetNames();
+    juce::PopupMenu m;
+    m.addItem(1, "Init (default sound)");
+    m.addSeparator();
+    if (names.isEmpty()) m.addItem(2, "No saved presets yet", false, false);
+    for (int i = 0; i < names.size(); ++i)
+        m.addItem(100 + i, names[i], true, names[i] == proc.currentPreset);
+    m.addSeparator();
+    m.addItem(3, "Save as...");
+    m.addItem(4, "Delete current preset", proc.currentPreset.isNotEmpty());
+    m.addItem(5, "Show presets folder");
+
+    juce::Component::SafePointer<VolterraEditor> sp(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetName),
+                    [sp, names](int r)
+    {
+        if (sp == nullptr || r == 0) return;
+        if (r == 1)       sp->proc.initPreset(true);
+        else if (r == 3)  sp->promptSave();
+        else if (r == 4)  sp->promptDelete();
+        else if (r == 5)  VolterraAudioProcessor::getPresetDir().revealToUser();
+        else if (r >= 100 && r - 100 < names.size()) sp->proc.loadPreset(names[r - 100]);
+    });
+}
+
+void VolterraEditor::promptSave()
+{
+    auto* aw = new juce::AlertWindow("Save preset", "Name your preset:", juce::MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor("name", proc.currentPreset, "");
+    aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<VolterraEditor> sp(this);
+    juce::Component::SafePointer<juce::AlertWindow> sw(aw);
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([sp, sw](int r)
+    {
+        if (r != 1 || sp == nullptr || sw == nullptr) return;
+        if (sp->proc.savePreset(sw->getTextEditorContents("name"))) sp->savedFlash = 30;
+    }), true);
+}
+
+void VolterraEditor::promptDelete()
+{
+    if (proc.currentPreset.isEmpty()) return;
+    auto* aw = new juce::AlertWindow("Delete preset", "Delete \"" + proc.currentPreset + "\"?",
+                                     juce::MessageBoxIconType::QuestionIcon, this);
+    aw->addButton("Delete", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<VolterraEditor> sp(this);
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([sp](int r)
+    {
+        if (r == 1 && sp != nullptr) sp->proc.deletePreset(sp->proc.currentPreset);
+    }), true);
+}
+
+
+// ------------------------------------------------------------------ value readout (percent)
+void VolterraEditor::showReadout(juce::Slider* s)
+{
+    if (s == nullptr || ! s->isMouseOverOrDragging()) return;
+    readout = s->getProperties()["name"].toString() + ":  " + s->getTextFromValue(s->getValue());
+    repaint(hintR);
+}
+
+void VolterraEditor::mouseEnter(const juce::MouseEvent& e)
+{
+    if (auto* s = dynamic_cast<juce::Slider*>(e.eventComponent)) showReadout(s);
+}
+
+void VolterraEditor::mouseExit(const juce::MouseEvent& e)
+{
+    if (dynamic_cast<juce::Slider*>(e.eventComponent) != nullptr && readout.isNotEmpty())
+    {
+        readout = {};
+        repaint(hintR);
+    }
+}
+
+void VolterraEditor::promptReset()
+{
+    auto* aw = new juce::AlertWindow("Reset all sounds",
+                                     "Reset every control on all three synths and the tape unit to its default sound?",
+                                     juce::MessageBoxIconType::QuestionIcon, this);
+    aw->addButton("Reset", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<VolterraEditor> sp(this);
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([sp](int r)
+    {
+        if (r == 1 && sp != nullptr) sp->proc.initPreset(true);
+    }), true);
 }

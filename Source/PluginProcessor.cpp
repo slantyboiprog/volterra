@@ -14,7 +14,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout VolterraAudioProcessor::crea
                   juce::StringArray::fromTokens(opts, "|", ""), (int) def));
         else
             L.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { id, 1 }, name,
-                  juce::NormalisableRange<float>(0.f, 1.f), def));
+                  juce::NormalisableRange<float>(0.f, 1.f), def,
+                  juce::AudioParameterFloatAttributes()
+                      .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.f)) + "%"; })
+                      .withValueFromStringFunction([](const juce::String& t) { return juce::jlimit(0.f, 1.f, t.getFloatValue() / 100.f); })));
     };
 
     L.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { "synth", 1 }, "Synth",
@@ -136,6 +139,7 @@ void VolterraAudioProcessor::readParams(dsp::P& p, int s)
     }
 
     p.vol = g(RVol, .7f);
+    p.vca = g(RVca, .7f) / .7f;   // VCA Level: default position = unity, fully up = +3 dB
     p.glide = g(RGlide, 0.f);
     p.bend = has(RBend) ? g(RBend, .17f) * 12.f : 2.f;
 
@@ -207,8 +211,88 @@ void VolterraAudioProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::M
 
 juce::AudioProcessorEditor* VolterraAudioProcessor::createEditor() { return new VolterraEditor(*this); }
 
+// ------------------------------------------------------------------ presets
+juce::File VolterraAudioProcessor::getPresetDir()
+{
+   #if JUCE_MAC
+    auto base = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support");
+   #else
+    auto base = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+   #endif
+    auto dir = base.getChildFile("Volterra").getChildFile("Presets");
+    dir.createDirectory();
+    return dir;
+}
+
+juce::StringArray VolterraAudioProcessor::getPresetNames() const
+{
+    juce::StringArray names;
+    for (auto& f : getPresetDir().findChildFiles(juce::File::findFiles, false, "*.voltpreset"))
+        names.add(f.getFileNameWithoutExtension());
+    names.sortNatural();
+    return names;
+}
+
+bool VolterraAudioProcessor::savePreset(const juce::String& rawName)
+{
+    const auto name = juce::File::createLegalFileName(rawName.trim());
+    if (name.isEmpty()) return false;
+
+    juce::XmlElement xml("VolterraPreset");
+    xml.setAttribute("version", 1);
+    xml.setAttribute("name", name);
+    for (auto* prm : getParameters())
+        if (auto* rp2 = dynamic_cast<juce::RangedAudioParameter*>(prm))
+        {
+            auto* e = xml.createNewChildElement("P");
+            e->setAttribute("id", rp2->paramID);
+            e->setAttribute("v", (double) rp2->getValue());
+        }
+
+    if (! xml.writeTo(getPresetDir().getChildFile(name + ".voltpreset"))) return false;
+    currentPreset = name;
+    return true;
+}
+
+bool VolterraAudioProcessor::loadPreset(const juce::String& name)
+{
+    auto xml = juce::XmlDocument::parse(getPresetDir().getChildFile(name + ".voltpreset"));
+    if (xml == nullptr || ! xml->hasTagName("VolterraPreset")) return false;
+
+    // load the synth selector first so the editor switches panel before values arrive
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto* e : xml->getChildWithTagNameIterator("P"))
+        {
+            const auto id = e->getStringAttribute("id");
+            if ((id == "synth") != (pass == 0)) continue;
+            if (auto* prm = apvts.getParameter(id))
+                prm->setValueNotifyingHost(juce::jlimit(0.f, 1.f, (float) e->getDoubleAttribute("v")));
+        }
+    currentPreset = name;
+    return true;
+}
+
+bool VolterraAudioProcessor::deletePreset(const juce::String& name)
+{
+    const bool ok = getPresetDir().getChildFile(name + ".voltpreset").deleteFile();
+    if (ok && currentPreset == name) currentPreset = {};
+    return ok;
+}
+
+void VolterraAudioProcessor::initPreset(bool keepSynth)
+{
+    for (auto* prm : getParameters())
+        if (auto* rp2 = dynamic_cast<juce::RangedAudioParameter*>(prm))
+        {
+            if (keepSynth && (rp2->paramID == "synth" || rp2->paramID == "tape_att")) continue;
+            rp2->setValueNotifyingHost(rp2->getDefaultValue());
+        }
+    currentPreset = {};
+}
+
 void VolterraAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    apvts.state.setProperty("preset", currentPreset, nullptr);
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
@@ -218,7 +302,10 @@ void VolterraAudioProcessor::setStateInformation(const void* data, int size)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
+    {
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        currentPreset = apvts.state.getProperty("preset").toString();
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VolterraAudioProcessor(); }

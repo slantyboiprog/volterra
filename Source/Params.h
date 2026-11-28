@@ -8,7 +8,7 @@ enum Role {
     RSub, RNoise, RMix1, RMix2, RCut, RRes, REnvAmt, RKeyFol,
     RFA, RFD, RFS, RFR, RAA, RAD, RAS, RAR,
     RLfoRate, RLfoPitch, RLfoFilt, RLfoPWM, RUnison, RAssign, RVol, RHpf, RPoles,
-    RChor1, RChor2, RBend, NumRoles
+    RChor1, RChor2, RBend, RVca, NumRoles
 };
 
 // type: k = knob, s = slider, b = button, m = multi-switch ("a|b|c", def = default index)
@@ -119,7 +119,7 @@ inline const Ctl kJupiter[] = {
     {"VCF","LFO",'k',0.f,"",RLfoFilt},
     {"VCF","Slope",'m',1.f,"12dB|24dB",RPoles},
 
-    {"VCA","Level",'k',.7f,"",RNone},
+    {"VCA","Level",'k',.7f,"",RVca},
     {"VCA","Mode",'m',0.f,"Env-2|Gate",RNone},
     {"VCA","LFO",'k',0.f,"",RNone},
 
@@ -167,7 +167,7 @@ inline const Ctl kJuno[] = {
     {"VCF","Kybd",'s',.5f,"",RKeyFol},
     {"VCF","Env\xC2\xB1",'b',0.f,"",RNone},
 
-    {"VCA","Level",'s',.7f,"",RNone},
+    {"VCA","Level",'s',.7f,"",RVca},
     {"VCA","Mode",'m',0.f,"Env|Gate",RNone},
 
     {"Envelope","A",'s',.02f,"",RAA},

@@ -34,6 +34,15 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // ---- presets (stored as .voltpreset XML files in the user's app-data folder) ----
+    static juce::File getPresetDir();
+    juce::StringArray getPresetNames() const;
+    bool savePreset(const juce::String& name);
+    bool loadPreset(const juce::String& name);
+    bool deletePreset(const juce::String& name);
+    void initPreset(bool keepSynth = false);   // reset every synth's panel + tape to defaults
+    juce::String currentPreset;     // name shown in the UI, saved with the session
+
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
     std::atomic<float> bend { 0.5f }, modWheel { 0.f }, tapeLevel { 0.f };

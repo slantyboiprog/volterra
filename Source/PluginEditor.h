@@ -24,23 +24,61 @@ class VLook : public juce::LookAndFeel_V4
 public:
     const Theme* th = &kThemes[0];
 
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos,
-                          float a0, float a1, juce::Slider&) override
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float, float a0, float a1,
+                          juce::Slider& s) override
     {
-        auto b = juce::Rectangle<float>((float) x, (float) y, (float) w, (float) h);
-        const float d = juce::jmin(b.getWidth(), b.getHeight()) - 2.f;
+        const float pos = (float) s.valueToProportionOfLength(s.getValue());
+        const auto b = juce::Rectangle<float>((float) x, (float) y, (float) w, (float) h);
+        const float d = juce::jmin(b.getWidth(), b.getHeight()) - 1.f;
         const auto c = b.getCentre();
-        g.setColour(juce::Colours::black);
-        g.fillEllipse(c.x - d / 2, c.y - d / 2, d, d);
-        const float di = d - 7.f;
-        g.setGradientFill(juce::ColourGradient(th->cap.brighter(.3f), c.x - di * .25f, c.y - di * .3f,
-                                               th->cap.darker(.4f), c.x + di * .4f, c.y + di * .5f, true));
-        g.fillEllipse(c.x - di / 2, c.y - di / 2, di, di);
+        const bool big = d > 45.f;
+
+        // printed scale: 11 ticks, longer at ends and centre
+        g.setColour(th->txt.withAlpha(.6f));
+        for (int i = 0; i < 11; ++i)
+        {
+            const float a = a0 + (a1 - a0) * (float) i / 10.f;
+            const float r1 = d / 2.f, r0 = r1 - ((i == 0 || i == 5 || i == 10) ? 3.5f : 2.f);
+            g.drawLine(c.x + std::sin(a) * r0, c.y - std::cos(a) * r0,
+                       c.x + std::sin(a) * r1, c.y - std::cos(a) * r1, 1.f);
+        }
+
+        const float dk = d - (big ? 15.f : 11.f);      // knob outer diameter
+        const float dc = dk - 3.f;                      // cap diameter
         const float ang = a0 + pos * (a1 - a0);
-        const float r1 = di / 2.f - 2.f, r0 = di / 2.f - juce::jmax(9.f, di * .32f);
-        g.setColour(th->darkCap ? juce::Colours::white : juce::Colours::black);
+
+        // cast shadow
+        g.setColour(juce::Colours::black.withAlpha(.5f));
+        g.fillEllipse(c.x - dk / 2 + 1.5f, c.y - dk / 2 + 2.5f, dk, dk);
+
+        // skirt
+        g.setGradientFill(juce::ColourGradient(th->cap.darker(.6f), c.x - dk * .3f, c.y - dk * .35f,
+                                               th->cap.darker(1.8f), c.x + dk * .45f, c.y + dk * .55f, true));
+        g.fillEllipse(c.x - dk / 2, c.y - dk / 2, dk, dk);
+
+        // cap with soft top-left highlight
+        g.setGradientFill(juce::ColourGradient(th->cap.brighter(.55f), c.x - dc * .22f, c.y - dc * .3f,
+                                               th->cap.darker(.55f), c.x + dc * .5f, c.y + dc * .55f, true));
+        g.fillEllipse(c.x - dc / 2, c.y - dc / 2, dc, dc);
+
+        // knurled edge
+        g.setColour(juce::Colours::black.withAlpha(.18f));
+        for (int i = 0; i < 24; ++i)
+        {
+            const float a = juce::MathConstants<float>::twoPi * (float) i / 24.f;
+            g.drawLine(c.x + std::sin(a) * (dc / 2 - 2.f), c.y - std::cos(a) * (dc / 2 - 2.f),
+                       c.x + std::sin(a) * (dc / 2), c.y - std::cos(a) * (dc / 2), .8f);
+        }
+        g.setColour(juce::Colours::black.withAlpha(.55f));
+        g.drawEllipse(c.x - dc / 2, c.y - dc / 2, dc, dc, .8f);
+        g.setColour(juce::Colours::white.withAlpha(.12f));
+        g.drawEllipse(c.x - dc * .3f, c.y - dc * .3f, dc * .6f, dc * .6f, .8f);
+
+        // pointer line
+        const float r1 = dc / 2.f - 1.5f, r0 = dc / 2.f * .25f;
+        g.setColour(th->darkCap ? juce::Colours::white : juce::Colour(0xff111111));
         g.drawLine(c.x + std::sin(ang) * r0, c.y - std::cos(ang) * r0,
-                   c.x + std::sin(ang) * r1, c.y - std::cos(ang) * r1, 2.5f);
+                   c.x + std::sin(ang) * r1, c.y - std::cos(ang) * r1, 2.2f);
     }
 
     void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float sliderPos,
@@ -53,44 +91,92 @@ public:
             g.setColour(juce::Colour(0xff0b0b0b)); g.fillRoundedRectangle(r, 5.f);
             g.setColour(juce::Colour(0xff222222));
             for (float yy = r.getY() + 2; yy < r.getBottom() - 2; yy += 6.f) g.fillRect(r.getX() + 1, yy, r.getWidth() - 2, 3.f);
+            g.setColour(juce::Colours::black.withAlpha(.5f));
+            g.fillRoundedRectangle(r.getX() - 2, sliderPos - 1.f, r.getWidth() + 4, 6.f, 2.f);
             g.setColour(th->acc); g.fillRoundedRectangle(r.getX() - 2, sliderPos - 3.f, r.getWidth() + 4, 6.f, 2.f);
             return;
         }
+        // slot
         g.setColour(juce::Colour(0xff050505));
-        g.fillRoundedRectangle(cx - 4.f, (float) y, 8.f, (float) h, 4.f);
-        g.setColour(juce::Colours::white.withAlpha(.18f));
-        for (float yy = (float) y; yy <= (float)(y + h); yy += 11.f) g.fillRect(cx - 9.f, yy, 18.f, 1.f);
+        g.fillRoundedRectangle(cx - 3.f, (float) y, 6.f, (float) h, 3.f);
+        g.setColour(juce::Colours::white.withAlpha(.1f));
+        g.drawRoundedRectangle(cx - 3.f, (float) y, 6.f, (float) h, 3.f, .8f);
+        // scale
+        g.setColour(th->txt.withAlpha(.45f));
+        for (float yy = (float) y; yy <= (float)(y + h) + .5f; yy += 11.f) g.fillRect(cx - 10.f, yy, 4.f, 1.f);
+        // fader cap
         juce::Rectangle<float> t(cx - 10.f, sliderPos - 7.f, 20.f, 14.f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff3f3f3), 0, t.getY(), juce::Colour(0xffaaaaaa), 0, t.getBottom(), false));
+        g.setColour(juce::Colours::black.withAlpha(.5f));
+        g.fillRoundedRectangle(t.translated(1.5f, 2.5f), 2.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff6f6f6), 0, t.getY(), juce::Colour(0xff9a9a9a), 0, t.getBottom(), false));
         g.fillRoundedRectangle(t, 2.f);
         g.setColour(juce::Colours::black); g.drawRoundedRectangle(t, 2.f, 1.f);
-        g.setColour(th->acc); g.fillRect(t.getX(), t.getCentreY() - 1.5f, t.getWidth(), 3.f);
+        g.setColour(th->acc); g.fillRect(t.getX() + 1.f, t.getCentreY() - 1.5f, t.getWidth() - 2.f, 3.f);
     }
 
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool, bool) override
     {
         auto r = b.getLocalBounds().toFloat().reduced(1.f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff444444), 0, r.getY(), juce::Colour(0xff151515), 0, r.getBottom(), false));
+        g.setColour(juce::Colours::black.withAlpha(.5f));
+        g.fillRoundedRectangle(r.translated(1.f, 1.5f), 3.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff4a4a4a), 0, r.getY(), juce::Colour(0xff151515), 0, r.getBottom(), false));
         g.fillRoundedRectangle(r, 3.f);
         g.setColour(juce::Colours::black); g.drawRoundedRectangle(r, 3.f, 1.f);
         auto k = r.reduced(3.f); k.setHeight(k.getHeight() * .45f);
         if (b.getToggleState()) { k.setY(r.getBottom() - 3.f - k.getHeight()); g.setColour(th->acc); }
-        else g.setColour(juce::Colour(0xff555555));
+        else g.setColour(juce::Colour(0xff6a6a6a));
         g.fillRoundedRectangle(k, 2.f);
+        g.setColour(juce::Colours::white.withAlpha(.25f));
+        g.drawLine(k.getX() + 2.f, k.getY() + 1.f, k.getRight() - 2.f, k.getY() + 1.f, 1.f);
     }
 
-    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool, bool) override
+    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool, bool down) override
     {
         auto r = b.getLocalBounds().toFloat().reduced(1.f);
+        const auto st = b.getProperties()["style"].toString();
+        if (st == "display")
+        {
+            g.setColour(juce::Colour(0xff0a0c09)); g.fillRoundedRectangle(r, 3.f);
+            g.setColour(juce::Colour(0xff4a4a46)); g.drawRoundedRectangle(r, 3.f, 1.5f);
+            g.setColour(th->led.withAlpha(.07f)); g.fillRoundedRectangle(r.reduced(2.f), 2.f);
+            return;
+        }
+        if (st == "key")
+        {
+            g.setGradientFill(juce::ColourGradient(down ? juce::Colour(0xff9a9a9a) : juce::Colour(0xffe2e2e2), 0, r.getY(),
+                                                   down ? juce::Colour(0xffc4c4c4) : juce::Colour(0xff8c8c8c), 0, r.getBottom(), false));
+            g.fillRoundedRectangle(r, 3.f);
+            g.setColour(juce::Colour(0xff1a1a1a)); g.drawRoundedRectangle(r, 3.f, 1.f);
+            return;
+        }
         g.setColour(juce::Colours::black.withAlpha(b.getToggleState() ? .65f : .4f));
         g.fillRoundedRectangle(r, 4.f);
         const auto c = juce::Point<float>(r.getX() + 12.f, r.getCentreY());
-        g.setColour(b.getToggleState() ? th->led : juce::Colour(0xff440000));
+        const bool on = b.getToggleState();
+        if (on) { g.setColour(th->led.withAlpha(.25f)); g.fillEllipse(c.x - 8.f, c.y - 8.f, 16.f, 16.f); }
+        g.setGradientFill(juce::ColourGradient(on ? th->led.brighter(.7f) : juce::Colour(0xff5a0000), c.x - 1.f, c.y - 1.5f,
+                                               on ? th->led.darker(.2f) : juce::Colour(0xff2a0000), c.x + 4.f, c.y + 4.f, true));
         g.fillEllipse(c.x - 3.5f, c.y - 3.5f, 7.f, 7.f);
+        g.setColour(juce::Colours::black.withAlpha(.7f)); g.drawEllipse(c.x - 3.5f, c.y - 3.5f, 7.f, 7.f, 1.f);
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
+        const auto st = b.getProperties()["style"].toString();
+        if (st == "display")
+        {
+            g.setColour(th->led);
+            g.setFont(juce::Font(juce::Font::getDefaultMonospacedFontName(), 12.f, juce::Font::bold));
+            g.drawText(b.getButtonText(), b.getLocalBounds().reduced(5, 0), juce::Justification::centred, true);
+            return;
+        }
+        if (st == "key")
+        {
+            g.setColour(juce::Colour(0xff1a1a1a));
+            g.setFont(juce::Font(10.5f, juce::Font::bold));
+            g.drawText(b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
+            return;
+        }
         g.setColour(juce::Colour(0xffe9dcc6).withAlpha(b.getToggleState() ? 1.f : .8f));
         g.setFont(juce::Font(11.f, juce::Font::bold));
         g.drawText(b.getButtonText(), b.getLocalBounds().withTrimmedLeft(22), juce::Justification::centredLeft);
@@ -151,6 +237,15 @@ public:
 private:
     void build();
     void timerCallback() override;
+    void stepPreset(int dir);
+    void showPresetMenu();
+    void promptSave();
+    void promptDelete();
+    void promptReset();
+    void showReadout(juce::Slider*);
+    void mouseEnter(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    juce::String readout;
 
     struct SecRect { juce::Rectangle<int> r; juce::String title; };
     struct Lbl { juce::Rectangle<int> r; juce::String text; };
@@ -170,7 +265,8 @@ private:
     std::vector<std::unique_ptr<juce::ButtonParameterAttachment>> tbAtt;
     std::vector<std::unique_ptr<juce::Component>> tComps;
 
-    juce::TextButton synthBtn[3], tapeBtn;
+    juce::TextButton synthBtn[3], tapeBtn, presetPrev, presetNext, presetName, presetSave, resetBtn;
+    int savedFlash = 0;
     juce::MidiKeyboardComponent kb;
     juce::Slider bendW, modW;
 
